@@ -1,0 +1,6 @@
+# Contact data must never be committed
+*.vcf
+*.abbu
+*.csv
+__pycache__/
+.DS_Store
