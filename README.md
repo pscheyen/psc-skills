@@ -23,3 +23,7 @@ Cleans up an address book from Apple Contacts, iCloud or Google Contacts exports
 - Keep your contact files out of any public repository.
 
 **Test:** `python3 contacts-cleanup/scripts/test_contacts.py` uses invented contacts and never touches your real ones.
+
+## License
+
+[MIT](LICENSE)
