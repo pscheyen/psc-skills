@@ -1,14 +1,14 @@
 ---
 name: contacts-cleanup
-description: Clean up an address book from Apple Contacts, iCloud or Google Contacts exports - merge duplicates across accounts, review uncertain matches, find old contacts to delete, and safely replace the live list. Use whenever the user mentions duplicate contacts, a messy or outdated address book, merging iCloud and Google contacts, .vcf/vCard/.abbu exports, pruning old contacts, or splitting a vCard for Google import, even if they don't ask for a "cleanup".
+description: Clean up an address book from Apple Contacts (read directly on a Mac, no export needed), or from iCloud or Google Contacts exports - merge duplicates across accounts, review uncertain matches, find old contacts to delete, and safely replace the live list. Use whenever the user mentions duplicate contacts, a messy or outdated address book, merging iCloud and Google contacts, .vcf/vCard/.abbu exports, pruning old contacts, or splitting a vCard for Google import, even if they don't ask for a "cleanup".
 compatibility: Python 3.9+. Live Apple Contacts steps need macOS. Dead-domain check needs dig.
 ---
 
 # Contacts cleanup
 
-Exports go in, the user makes the decisions, and one clean file comes out. The scripts do the mechanical work and stop rather than lose data. Your job is to run them, explain the choices and protect the live address book.
+Contacts go in, the user makes the decisions, and one clean file comes out. The scripts do the mechanical work and stop rather than lose data. Your job is to run them, explain the choices and protect the live address book.
 
-`S` below is this skill's `scripts` folder. `OUT` is a new dated folder beside the user's exports.
+`S` below is this skill's `scripts` folder. `OUT` is a new dated folder in the user's working folder, beside any exports.
 
 ## Principles
 
@@ -19,15 +19,33 @@ Exports go in, the user makes the decisions, and one clean file comes out. The s
 - **Check counts at every step.** If a number is off, stop and explain it before continuing.
 - **For iCloud contacts, icloud.com is the reference.** The Contacts window, the scripting API behind `live.js`, and iCloud can each show a different list for a while. A deletion that `live.js` reports as finished may not have reached iCloud, and those cards can come back. Don't call a live change finished until icloud.com agrees.
 
-## 1. Get exports
+## 1. Get the contacts
 
-Ask for **one .vcf per account**. In Apple Contacts: select the account's "All ..." list, Cmd+A, File > Export > Export vCard. An export of one account leaves out people who are only in another. Also ask for a Contacts Archive (.abbu) as a backup; the scripts don't read it.
+**On a Mac, read Apple Contacts directly.** Don't ask for an export first:
 
-Ask which account should win conflicts and where the final list will live. If two accounts stay switched on, duplicates return.
+```
+mkdir -p OUT
+osascript -l JavaScript S/live.js count
+osascript -l JavaScript S/live.js backup OUT/live-start.vcf
+```
+
+macOS may ask the user to let the terminal control Contacts. Tell them before you run it. These commands change nothing. Check the count against the total the user sees under All Contacts, and that the backup reports the same number. Then use `OUT/live-start.vcf` as the input to `build`, and as the original in `compare`.
+
+The direct read puts all cards in one file and doesn't record which account each came from. Ask which accounts are switched on in Contacts, and use **.vcf exports** instead of, or as well as, the direct read when:
+
+- **One account should win conflicts.** Get one export per account, and leave out the direct read so cards aren't counted twice.
+- **An account isn't on this Mac**, such as Google contacts that aren't synced. Export just that account and pass it to `build` after the live file.
+- **There's no Mac**, or the user declines the prompt.
+
+To export one account from Apple Contacts: select its "All ..." list, Cmd+A, File > Export > Export vCard. An export of one account leaves out people who are only in another. For Google, export as vCard from Google Contacts.
+
+Before anything is deleted, also suggest a Contacts Archive (.abbu) as a second backup. The scripts don't read it.
+
+Ask where the final list will live. If two accounts stay switched on, duplicates return.
 
 ## 2. Customize
 
-Copy `assets/config.example.json` next to the exports, or reuse the user's saved config. Keep personal settings out of this skill folder so it can be shared.
+Copy `assets/config.example.json` into the working folder, or reuse the user's saved config. Keep personal settings out of this skill folder so it can be shared.
 
 | Setting | Purpose |
 |---|---|
@@ -43,7 +61,8 @@ Copy `assets/config.example.json` next to the exports, or reuse the user's saved
 ## 3. Merge
 
 ```
-python3 S/contacts.py build OUT preferred.vcf other.vcf --config CONFIG
+python3 S/contacts.py build OUT OUT/live-start.vcf --config CONFIG        # direct read
+python3 S/contacts.py build OUT preferred.vcf other.vcf --config CONFIG    # exports; the first file wins conflicts
 ```
 
 Writes `merged.vcf`, `merge-log.csv`, `review.csv` and `other-photos/` (a contact holds one photo; different ones are saved here).
