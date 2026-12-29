@@ -15,8 +15,8 @@ def mark(path, col, f):
     with open(path, 'w', encoding='utf-8-sig', newline='') as h: w = csv.DictWriter(h, rows[0]); w.writeheader(); w.writerows(rows)
     return rows
 with tempfile.TemporaryDirectory() as d:
-    for n, x in (('a', A), ('b', B)): open(f'{d}/{n}.vcf', 'w', newline='', encoding='utf-8').write(''.join(x))
-    o = d + '/out'; run('build', o, d + '/a.vcf', d + '/b.vcf'); M = c.parse(o + '/merged.vcf'); by = lambda n, L: [x for x in L if c.full(x) == n]
+    for n, x in (('a', A), ('all', A + B)): open(f'{d}/{n}.vcf', 'w', newline='', encoding='utf-8').write(''.join(x))
+    o = d + '/out'; run('build', o, d + '/a.vcf', d + '/all.vcf', ok=False); run('build', o, d + '/all.vcf'); M = c.parse(o + '/merged.vcf'); by = lambda n, L: [x for x in L if c.full(x) == n]
     assert len(M) == 8, len(M)                                                    # Ana and Bare merge; blank dropped; Bo stays as two
     ana, = by('Ana Ruiz', M); assert len(c.get(ana,'EMAIL')) == 1 and c.get(ana,'ADR') and 'Founder' in c.texts(ana,'NOTE')[0] and c.one(ana,'TITLE') == 'CEO'
     assert len(by('Bo Tan', M)) == 2 and len(by('Sam Lee', M)) == 1               # no shared proof; couple sharing an email

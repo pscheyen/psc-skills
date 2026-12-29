@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Merge, review, prune, compare and split vCard files. Standard library only. Never touches live contacts.
 
-build      OUT SOURCE.vcf...      merge accounts (first source wins conflicts) -> merged.vcf, review.csv, merge-log.csv
+build      OUT FILE.vcf           merge duplicates within one address book    -> merged.vcf, review.csv, merge-log.csv
 decide     OUT                    apply the Decision column of review.csv      -> decided.vcf, removed-review.vcf
 candidates OUT FILE.vcf           list likely-stale contacts                   -> candidates.csv
 prune      OUT FILE.vcf           remove rows marked y in candidates.csv       -> final.vcf, removed-prune.vcf
@@ -236,19 +236,16 @@ def save(cards, path, expect):
     print(f'{os.path.basename(path)}: {len(back)} contacts')
 
 def build(a, cfg):
-    cards = []; origin = []
-    for i, s in enumerate(a.files):
-        c = parse(s); print(f'{os.path.basename(s)}: {len(c)} cards'); cards += c; origin += [i+1]*len(c)
-    empties = [i for i, c in enumerate(cards) if blank(c)]   # one blank card makes Apple's parser skip others
-    cards = [c for i, c in enumerate(cards) if i not in empties]; origin = [o for i, o in enumerate(origin) if i not in empties]
+    source = parse(a.files[0]); print(f'{os.path.basename(a.files[0])}: {len(source)} cards')
+    cards = [c for c in source if not blank(c)]     # one blank card makes Apple's parser skip others
     find, why, review = match(cards, cfg); G = C.defaultdict(list)
     for i in range(len(cards)): G[find(i)].append(i)
     R = {r: merge_checked([cards[i] for i in ids], cfg, a.out) if len(ids) > 1 else (cards[r], [], 0) for r, ids in G.items()}
     save([R[r][0] for r in R], a.out + '/merged.vcf', len(G))
-    rows_out(a.out + '/merge-log.csv', ['Name','Cards','Sources','Reason','Differences kept in note'], [[full(R[r][0]), len(ids), '+'.join(sorted({str(origin[i]) for i in ids})), '; '.join(sorted(why[r])), '; '.join(R[r][1])] for r, ids in G.items() if len(ids) > 1])
+    rows_out(a.out + '/merge-log.csv', ['Name','Cards','Reason','Differences kept in note'], [[full(R[r][0]), len(ids), '; '.join(sorted(why[r])), '; '.join(R[r][1])] for r, ids in G.items() if len(ids) > 1])
     rows = [['', '', n, w, cid(R[r][0])] + details(R[r][0]) for n, (g, w) in enumerate(sorted(review, key=lambda t: (t[1][:4], full(cards[t[0][0]]))), 1) for r in g]
     rows_out(a.out + '/review.csv', ['Decision','New name','Group','Why','ID'] + DETAIL, rows)
-    print(f'{len(cards)+len(empties)} cards -> {len(G)} contacts ({len(empties)} blank dropped); {len(review)} groups to review; {sum(x[2] for x in R.values())} alternate photos saved. Every source value was found on the merged card.')
+    print(f'{len(source)} cards -> {len(G)} contacts ({len(source)-len(cards)} blank dropped); {len(review)} groups to review; {sum(x[2] for x in R.values())} alternate photos saved. Every source value was found on the merged card.')
 
 def rename(card, new):
     card = [dict(x) for x in card]; first, _, last = new.rpartition(' ')
@@ -378,7 +375,7 @@ def plan(a, cfg):
     print(f'live {len(live)}, to delete {len(dele)}, expected afterwards {len(live)-len(dele)}'); [print('  NOT MATCHED, left alone:', *b) for b in bad]
 
 def main():
-    cmds = dict(build=(build,1,99), decide=(decide,0,0), candidates=(candidates,1,1), prune=(prune,1,1), compare=(compare,2,99), match=(same_list,2,2), split=(split,1,1), plan=(plan,2,2))
+    cmds = dict(build=(build,1,1), decide=(decide,0,0), candidates=(candidates,1,1), prune=(prune,1,1), compare=(compare,2,99), match=(same_list,2,2), split=(split,1,1), plan=(plan,2,2))
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); p.add_argument('command', choices=cmds); p.add_argument('paths', nargs='+'); p.add_argument('--config'); p.add_argument('--offline', action='store_true'); a = p.parse_args()
     here = os.path.dirname(os.path.abspath(__file__)); cfg = json.load(open(here + '/../assets/config.example.json')); cfg.update(chapters=[], protect_names=[], protect_surnames=[])
     if a.config:
