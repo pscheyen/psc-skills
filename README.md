@@ -19,7 +19,40 @@ Cleans up one address book: Apple Contacts or Google Contacts. It merges duplica
 
 Each run handles one address book. The skill doesn't merge Apple and Google contacts together.
 
-**Customize:** copy [`config.example.json`](contacts-cleanup/assets/config.example.json) into your working folder and edit it, or ask Claude to fill it in. [`SKILL.md`](contacts-cleanup/SKILL.md) explains each setting.
+**Customize**
+
+Tell Claude in plain words, for example: "I left Acme in 2015, and Globex was a supplier there. Never suggest deleting anyone named Example." Claude shows you what it understood and saves it.
+
+Or edit the settings yourself. Copy [`config.example.txt`](contacts-cleanup/assets/config.example.txt), name the copy **`my-contacts-config.txt`**, and open it in any text editor:
+
+```ini
+# Anything after a # is a note
+[Old employer]
+words = acme, acme widgets
+domains = oldsupplier.example, oldcustomer.example
+
+[Misc]
+domains = never-worked-there.example
+
+[Settings]
+protect surnames = Example
+```
+
+- Each past job, school or team gets its own section. Use `[Misc]` for old contacts that don't belong to one.
+- `words` finds whole words in the name, company, job title, email domain and note. Capitals don't matter. End a word with `*` to include longer ones: `acme*` also finds "acmeworks".
+- `domains` finds people by the part of their email address after the @.
+- `pattern` is optional, for people who know [regex](https://docs.python.org/3/howto/regex.html) (regular expressions). It takes one Python-style regex per section and searches the same places as `words`, ignoring capitals. For example, `pattern = (?<!sales\.)acme\.example` finds acme.example addresses but skips sales.acme.example. If you don't know what regex is, you can ignore it.
+
+Founders, executives and vice presidents are flagged as people you may want to keep, even in an old chapter. You can change which job titles count.
+
+Being listed only puts a contact up for review. Nothing is deleted unless you mark it. Not sure what to list? Ask Claude to "summarize the email domains in my contacts", or "help me find domains associated with old jobs".
+
+**Where to put the file**
+
+- **Your working folder.** Best for most people. If you have both, this one is used.
+- **`~/.claude/skills/contacts-cleanup/assets/`**, to use the same settings from any folder. Keep a copy elsewhere, because replacing the skill with a newer version deletes it. Take it out before you share the skill.
+
+[`SKILL.md`](contacts-cleanup/SKILL.md) lists the less common settings.
 
 **Before you start**
 

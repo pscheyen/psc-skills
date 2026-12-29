@@ -2,5 +2,6 @@
 *.vcf
 *.abbu
 *.csv
+my-contacts-config.*
 __pycache__/
 .DS_Store

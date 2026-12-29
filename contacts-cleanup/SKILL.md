@@ -1,6 +1,6 @@
 ---
 name: contacts-cleanup
-description: Clean up one address book, either Apple Contacts (read directly on a Mac) or Google Contacts (from an export) - merge duplicates, review uncertain matches, find old contacts to delete, and safely replace the live list. Use whenever the user mentions duplicate contacts, a messy or outdated address book, .vcf/vCard contact exports, or pruning old contacts, even if they don't ask for a "cleanup".
+description: Apple or Google contacts - summarize the email domains in them, find domains tied to old jobs, answer questions about them, merge duplicates, find old contacts to delete, and safely replace the live list. Use whenever the user asks anything about "my contacts" or their address book as a whole, such as a summary, count or list of email domains or companies, or for help finding domains associated with old jobs, employers, clients, engagements, schools or other past chapters, and for duplicates, a messy or outdated list, .vcf/vCard contact files, or pruning, even if they don't ask for a "cleanup". Use it before searching folders for contact files, because it asks which contacts they mean.
 compatibility: Python 3.9+. The Apple path needs macOS. Dead-domain check needs dig.
 ---
 
@@ -18,6 +18,36 @@ compatibility: Python 3.9+. The Apple path needs macOS. Dead-domain check needs 
 - **Contacts are other people's private data.** Don't publish or upload the files. Report counts and only the names needed for a decision. The dead-domain check sends domain names, never addresses, to public DNS; `--offline` skips it.
 - **Check counts at every step.** If a number is off, stop and explain it before continuing.
 - **Apple path: icloud.com is the reference.** The Contacts window, the scripting API behind `live.js`, and iCloud can each show a different list for a while. A deletion that `live.js` reports as finished may not have reached iCloud, and those cards can come back. Don't call a live change finished until icloud.com agrees.
+
+## Quick questions, such as a summary of email domains
+
+When the user only wants to know something about their contacts, don't start the full cleanup. Nothing here changes a contact.
+
+**Ask "Apple or Google?" first**, unless they said which. Do this before looking for files. Contact files already in the folder may be old backups, so don't pick one of those for them.
+
+- **Apple:** tell the user macOS may ask to let the terminal control Contacts. The read includes every account switched on in Contacts, so say so. They don't need to turn any off.
+- **Google:** ask for a vCard export from Google Contacts, or whether to use one they already have, giving its date.
+
+**Email domains.** This reads only names, companies and email addresses, and writes no files. Don't make a backup or an output folder:
+
+```
+osascript -l JavaScript S/live.js emails | python3 S/contacts.py domains - -    # Apple
+python3 S/contacts.py domains - FILE.vcf                                       # Google
+```
+
+Give the totals and the most common domains. Then offer two things: the full list as a spreadsheet (the same command with a folder in place of the first `-`), and adding old domains to their settings (see step 5 for what to watch for).
+
+**Finding domains from old jobs, engagements or other chapters.** Ask Apple or Google as above. If their settings file has no chapters and they haven't named any, ask in the same message which jobs, schools or engagements are behind them. Then:
+
+1. Run the same domains command. If it prints a `Settings:` line, domains already in a chapter show its name in brackets, so leave those out of your suggestions.
+2. Group the rest by the chapter they seem to belong to, using the company names, with a contact count for each. Say why each one fits. Domain names alone rarely show who was a supplier or client of which job, so list the common ones you can't place and ask about them. Don't guess.
+3. When the user confirms, add them to the right sections of their settings, with `[Misc]` for old domains that fit no chapter. Show the change. Say that this only puts people up for review in a later cleanup and deletes nobody.
+
+**Counts:** `live.js count` is enough for Apple.
+
+**Anything that needs whole cards**, such as how many duplicates there are: work in a temporary folder (`OUT=$(mktemp -d)`), call it a temporary copy rather than a backup, and delete that folder afterwards.
+
+For the full cleanup, start here:
 
 ## 1. Choose Apple or Google, and get the contacts
 
@@ -44,23 +74,38 @@ osascript -l JavaScript S/live.js backup OUT/live-start.vcf
 
 ## 2. Customize
 
-Copy `assets/config.example.json` into the working folder, or reuse the user's saved config. Keep personal settings out of this skill folder so it can be shared.
+The settings live in **`my-contacts-config.txt`**, a plain text file that people can edit by hand or have you fill in. `assets/config.example.txt` shows the format. When the user describes their past in plain words, write the file for them, keep any notes already in it, and show what you understood before using it. It can go in either place, and the script finds it there and prints which one it used:
 
-| Setting | Purpose |
+1. **The working folder** (default). Run the commands from that folder. This one wins if both exist.
+2. **This skill's `assets` folder**, to reuse it from any folder. Replacing the skill with a newer version deletes it, so keep a copy. Leave it out when sharing the skill, because it names past employers and contacts.
+
+For a file anywhere else, add `--config FILE`.
+
+Each past job, school or team is a `[section]` with at least one of these lines. Order the sections from most to least likely to be stale, with `[Misc]` last for old contacts that belong to none.
+
+| Line | Finds |
 |---|---|
-| `chapters` | Past jobs, schools, teams: `name` plus a `match` regex tested on name, company, title, email domain and note. Order is most to least likely to be stale. |
-| `candidate_sections` | Which of `companies`, `dead_domains`, `chapters` to list, in order |
-| `protect_names`, `protect_surnames` | Flagged in the candidate list so they aren't deleted by accident |
-| `personal_domains` | Email domains that suggest a friend, not just a work contact |
-| `merge_covered_cards` | Merge same-name cards when one adds nothing |
-| `conflicts_to_note` | Keep the losing job title, company, etc. in the note. When false, the no-loss check is off. |
-| `switchboard_threshold` | A phone on more cards than this is treated as an office line |
-| `split_max_cards`, `split_max_mb` | Chunk size for Google import files |
+| `words` | Whole words in the name, company, title, email domain and note, separated by commas. `acme*` also finds longer words. |
+| `domains` | Email domains, including their subdomains. Good for a job's suppliers and customers. |
+| `pattern` | One Python-style regex (regular expression), for cases the others can't cover. Optional: users who know regex can write their own; for anyone else, write it for them. |
+
+The optional `[Settings]` section:
+
+| Line | Purpose |
+|---|---|
+| `protect names`, `protect surnames` | Flagged in the candidate list so they aren't deleted by accident |
+| `keep titles` | Job titles flagged as "founder or executive", even in an old chapter. Built in: founders, owners, C-level, presidents and vice presidents. A list here replaces the built-in one; an empty one turns it off. |
+| `personal domains` | More domains that suggest a friend, not just a work contact. Added to the built-in list. |
+| `candidate sections` | Which of `companies`, `dead domains`, `chapters` to list, in order |
+| `merge covered cards` | `yes` or `no`: merge same-name cards when one adds nothing |
+| `conflicts to note` | `yes` or `no`: keep the losing job title, company, etc. in the note. With `no`, the no-loss check is off. |
+| `switchboard threshold` | A phone on more cards than this is treated as an office line |
+| `split max cards`, `split max mb` | Chunk size for Google import files |
 
 ## 3. Merge
 
 ```
-python3 S/contacts.py build OUT START.vcf --config CONFIG
+python3 S/contacts.py build OUT START.vcf
 ```
 
 When two merged cards disagree, the one that comes first in the file wins and the other value goes in the note. Writes `merged.vcf`, `merge-log.csv`, `review.csv` and `other-photos/` (a contact holds one photo; different ones are saved here).
@@ -70,22 +115,35 @@ When two merged cards disagree, the one that comes first in the file wins and th
 The user fills `review.csv`: **Decision** is `merge`, `delete` or `keep` on each row (blank = keep); **New name** is optional. They can also answer in chat by group number. If so, fill in the CSV yourself, checking each answer against the actual group. Point out anything that looks like a slip, such as a spelling that disagrees with the email address. Then:
 
 ```
-python3 S/contacts.py decide OUT --config CONFIG
+python3 S/contacts.py decide OUT
 ```
 
 `decide` handles merge, delete and rename. For anything finer, such as dropping one old email, edit the card after the import.
 
 ## 5. Prune old contacts
 
-Ask which chapters of life are most out of date, add them to the config, then:
+Ask which chapters of life are most out of date, and add them to the settings. Then list the email domains, so the user can spot old suppliers, customers and one-off contacts:
 
 ```
-python3 S/contacts.py candidates OUT OUT/decided.vcf --config CONFIG
+python3 S/contacts.py domains OUT OUT/decided.vcf
+```
+
+Show the most common domains that aren't in a chapter yet. The user names the old ones in chat, or types a chapter name or `Misc` in the **Chapter** column of `domains.csv`. Add those to that section's `domains` in the settings yourself. Listing a domain only puts its contacts up for review; it deletes nobody. Two things to watch:
+
+- **People without that email.** Someone may have only the company name on their card, and contacts with no email aren't in this list at all. For a company that's entirely in the past, add its name to `words` too.
+- **Internet providers.** Domains such as rogers.com or comcast.net can be personal addresses. Don't suggest them as old employers without checking the examples. If the user confirms, add them to `personal domains`.
+
+Then:
+
+```
+python3 S/contacts.py candidates OUT OUT/decided.vcf
 ```
 
 The user marks `y` in **Delete?** in `candidates.csv`. They must save as CSV: Numbers needs File > Export To > CSV, and Excel "CSV UTF-8". Creation dates are unreliable after a re-sync, so don't use them as a sign of age. A dead domain means the email is stale, not necessarily the person.
 
-Show the count per section, plus any protected names marked, and get a yes. Then:
+The **Reasons to keep** column flags protected names, founders and executives, and people with a personal email. Being in an old chapter doesn't outweigh it. The **ID** column at the far right links each row to its contact; the user can ignore it but shouldn't change it.
+
+Show the count per chapter. Name every marked contact who is protected or a founder or executive, and get a yes. Then:
 
 ```
 python3 S/contacts.py prune OUT OUT/decided.vcf
@@ -155,7 +213,7 @@ Budget about one second per card. **Don't speed this up with a bulk query.** `ap
 ## 8. Replace Google contacts
 
 ```
-python3 S/contacts.py split OUT OUT/final.vcf --config CONFIG
+python3 S/contacts.py split OUT OUT/final.vcf
 ```
 
 Check Google's current help for import limits, Trash retention and "Undo changes" before quoting them. Then the user, on contacts.google.com:

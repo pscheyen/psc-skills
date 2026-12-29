@@ -1,0 +1,46 @@
+# Settings for contacts-cleanup.
+# Copy this file, name the copy my-contacts-config.txt, and change the examples.
+# Anything after a # is a note. You can also ask Claude to fill this in for you.
+
+# ---- Chapters: past jobs, schools and teams ----
+# Put each one in its own section, with its name in [brackets].
+# List the most out-of-date first. Matching contacts are only put up for
+# review. Nobody is deleted unless you mark them.
+#
+#   words    Whole words to look for in the name, company, job title, email
+#            domain and note. Capitals don't matter. Separate with commas.
+#            End a word with * to include longer ones: acme* finds acmeworks.
+#   domains  The part of an email address after the @. Good for suppliers
+#            and customers you knew through that job.
+#   pattern  Optional, for people who know regex (regular expressions). One
+#            per section, Python style, capitals ignored. For example, this
+#            finds acme.example addresses but skips sales.acme.example:
+#            pattern = (?<!sales\.)acme\.example
+#            If you don't know what regex is, you can ignore this.
+
+[Old employer]
+words = acme, acme widgets
+domains = oldsupplier.example, oldcustomer.example
+
+[Kids' hockey]
+words = minor hockey, peewee
+
+# Old contacts that don't belong to any chapter
+[Misc]
+domains = never-worked-there.example
+
+# ---- Other settings ----
+[Settings]
+# People to flag, so you don't delete them by accident
+protect names = Jane Example
+protect surnames = Example
+
+# Founders and executives are flagged too, by job title. This is the built-in
+# list. To change it, remove the # from the last two lines and edit them.
+# Leave it empty after the = to turn this off.
+#keep titles = founder, cofounder, owner, chief * officer, ceo, cfo, coo, cto,
+#    cio, ciso, cmo, cpo, cro, cso, chro, president, vp, svp, evp
+
+# Extra domains people use for personal email, such as your internet provider.
+# Gmail, iCloud, Outlook, Yahoo and similar are already included.
+personal domains = myprovider.example

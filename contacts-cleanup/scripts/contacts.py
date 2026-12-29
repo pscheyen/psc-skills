@@ -3,6 +3,8 @@
 
 build      OUT FILE.vcf           merge duplicates within one address book    -> merged.vcf, review.csv, merge-log.csv
 decide     OUT                    apply the Decision column of review.csv      -> decided.vcf, removed-review.vcf
+domains    OUT FILE.vcf           email domains and how many contacts use each -> domains.csv
+                                  (domains - - reads contacts piped in and writes no file)
 candidates OUT FILE.vcf           list likely-stale contacts                   -> candidates.csv
 prune      OUT FILE.vcf           remove rows marked y in candidates.csv       -> final.vcf, removed-prune.vcf
 compare    BASE.vcf OTHER.vcf...  what OTHER has that BASE lacks
@@ -10,8 +12,9 @@ match      A.vcf B.vcf            strict two-way check: same people, same number
 split      OUT FILE.vcf           numbered chunks for Google                   -> google-import/
 plan       OUT LIVE.vcf REMOVE.vcf  match cards to live IDs                    -> delete-plan.json
 Options: --config FILE   --offline (skip DNS checks)
+Without --config: my-contacts-config.txt in the current folder, then in this skill's assets folder, then the defaults.
 """
-import argparse, base64, collections as C, csv, difflib, hashlib, itertools, json, os, re, shutil, subprocess, sys, tempfile, unicodedata
+import argparse, base64, collections as C, configparser, csv, difflib, hashlib, itertools, json, os, re, shutil, subprocess, sys, tempfile, unicodedata
 from concurrent.futures import ThreadPoolExecutor
 
 SINGLE = ('N','FN','ORG','TITLE','NICKNAME','BDAY','PHOTO','X-ABShowAs','X-MAIDENNAME','X-PHONETIC-FIRST-NAME','X-PHONETIC-MIDDLE-NAME','X-PHONETIC-LAST-NAME','X-PHONETIC-ORG')
@@ -24,7 +27,7 @@ def esc(v): return re.sub(r'\r\n|[\r\n]', r'\\n', re.sub(r'([\\;,])', r'\\\1', v
 def parts(v, n=0): x = [unesc(p) for p in re.split(r'(?<!\\);', v)]; return x + ['']*(n-len(x))
 
 def parse(path):
-    t = open(path, newline='', encoding='utf-8-sig').read().replace('\r\n','\n').replace('\r','\n')
+    t = (sys.stdin.buffer.read().decode('utf-8-sig') if path == '-' else open(path, newline='', encoding='utf-8-sig').read()).replace('\r\n','\n').replace('\r','\n')
     t = re.sub(r'\n[ \t]', '', t); out = []; cur = None
     for line in t.split('\n'):                      # not splitlines(): notes may contain U+2028
         if line.upper() == 'BEGIN:VCARD': cur = []
@@ -243,8 +246,8 @@ def build(a, cfg):
     R = {r: merge_checked([cards[i] for i in ids], cfg, a.out) if len(ids) > 1 else (cards[r], [], 0) for r, ids in G.items()}
     save([R[r][0] for r in R], a.out + '/merged.vcf', len(G))
     rows_out(a.out + '/merge-log.csv', ['Name','Cards','Reason','Differences kept in note'], [[full(R[r][0]), len(ids), '; '.join(sorted(why[r])), '; '.join(R[r][1])] for r, ids in G.items() if len(ids) > 1])
-    rows = [['', '', n, w, cid(R[r][0])] + details(R[r][0]) for n, (g, w) in enumerate(sorted(review, key=lambda t: (t[1][:4], full(cards[t[0][0]]))), 1) for r in g]
-    rows_out(a.out + '/review.csv', ['Decision','New name','Group','Why','ID'] + DETAIL, rows)
+    rows = [['', '', n, w] + details(R[r][0]) + [cid(R[r][0])] for n, (g, w) in enumerate(sorted(review, key=lambda t: (t[1][:4], full(cards[t[0][0]]))), 1) for r in g]
+    rows_out(a.out + '/review.csv', ['Decision','New name','Group','Why'] + DETAIL + ['ID'], rows)
     print(f'{len(source)} cards -> {len(G)} contacts ({len(source)-len(cards)} blank dropped); {len(review)} groups to review; {sum(x[2] for x in R.values())} alternate photos saved. Every source value was found on the merged card.')
 
 def rename(card, new):
@@ -291,24 +294,35 @@ def dead_domains(domains):
             res.append({'NOERROR':'accepts no email','NXDOMAIN':'domain does not exist'}.get(s, 'unclear' if s == 'TIMEOUT' else 'domain not responding'))
         return d, res[0] if 'unclear' not in res else None
     with ThreadPoolExecutor(16) as t: return {d: r for d, r in t.map(check, sorted(domains)) if r}
+def dom(c): return [e.lower().rsplit('@',1)[-1] for e in texts(c,'EMAIL') if '@' in e]
+def old_domain(ch, d): return any(d == x or d.endswith('.' + x) for x in ch['domains']) or any(r.search(d) for r in ch['find'])
+def in_chapter(ch, c): return any(old_domain(ch, d) for d in dom(c)) or any(r.search(v) for r in ch['find'] for p in ('FN','ORG','TITLE','NOTE') for v in texts(c, p))
+def domains(a, cfg):
+    cards = parse(a.files[0]); per = set(cfg['personal_domains']); by = C.defaultdict(list); [by[d].append(c) for c in cards for d in set(dom(c))]
+    rows = [['', d, len(cs), '; '.join(n for n, _ in C.Counter(filter(None, map(org, cs))).most_common(3)), '; '.join(map(full, cs[:5])), '; '.join(ch['name'] for ch in cfg['chapters'] if old_domain(ch, d))] for d, cs in sorted(by.items(), key=lambda t: (-len(t[1]), t[0])) if d not in per]
+    if a.out != '-': rows_out(a.out + '/domains.csv', ['Chapter','Domain','Contacts','Companies','Examples','Already in'], rows)
+    print(f"{len(rows)} domains, {sum(not r[5] for r in rows)} not in a chapter yet. Left out: {sum(d in per for d in by)} personal email domains, {sum(not dom(c) for c in cards)} with no email")
+    print('Personal:', ', '.join(f'{d} {len(cs)}' for d, cs in sorted(by.items(), key=lambda t: -len(t[1])) if d in per) or 'none')
+    for r in rows[:40]: print(f'  {r[2]:4} {r[1]} | {r[3]}' + (f' [{r[5]}]' if r[5] else ''))
 def candidates(a, cfg):
-    cards = parse(a.files[0]); dom = lambda c: [e.lower().rsplit('@',1)[-1] for e in texts(c,'EMAIL') if '@' in e]; S = cfg['candidate_sections']; per = set(cfg['personal_domains'])
+    cards = parse(a.files[0]); S = cfg['candidate_sections']; per = set(cfg['personal_domains'])
     dead = dead_domains({d for c in cards for d in dom(c)} - per) if 'dead_domains' in S and not a.offline else {}; rows = []
-    prot = {norm(n) for n in cfg['protect_names']}; sur = {norm(n) for n in cfg['protect_surnames']}
+    titles = [word(t) for t in cfg['keep_titles']]; prot = {norm(n) for n in cfg['protect_names']}; sur = {norm(n) for n in cfg['protect_surnames']}
     for c in cards:
-        hits = [(k, ch['name']) for k, ch in enumerate(cfg['chapters']) if any(re.search(ch['match'], v.rsplit('@',1)[-1] if p == 'EMAIL' else v, re.I) for p in ('FN','ORG','TITLE','EMAIL','NOTE') for v in texts(c, p))]
+        hits = [(k, ch['name']) for k, ch in enumerate(cfg['chapters']) if in_chapter(ch, c)]
         ds = dom(c); bad = [d for d in ds if d in dead]; co = bool(get(c,'X-ABShowAs')) or bool(norm(org(c))) and norm(org(c)) == norm(full(c)); found = []
         if co: found.append(('companies', 0, 'Company', 'has email or phone' if evidence(c) else 'no email or phone'))
         if bad and len(bad) == len(ds): found.append(('dead_domains', 0, 'Dead email domain', '; '.join(sorted({f'{d}: {dead[d]}' for d in bad})) + ('' if get(c,'TEL') else '; no phone')))
         found += [('chapters', k, n, 'matches ' + n) for k, n in hits]; found = sorted((f for f in found if f[0] in S), key=lambda f: (S.index(f[0]), f[1]))
         if not found: continue
         f = found[0]; n = parts(one(c,'N'), 5); keep = ['protected'] if norm(full(c)) in prot or norm(n[0]) in sur and n[0] else []
+        if any(r.search(NOT_EXEC.sub('', t)) for t in texts(c,'TITLE') for r in titles): keep.append(EXEC)
         if any(d in per for d in ds): keep.append('has personal email')
-        rows.append(((S.index(f[0]), f[1], norm(full(c))), [f[2], cid(c)] + details(c)[:1] + [f[3], '; '.join(keep), ', '.join(x[2] for x in found[1:])] + details(c)[1:]))
-    rows.sort(key=lambda r: r[0]); rows_out(a.out + '/candidates.csv', ['Delete?','No.','Section','ID','Name','Why listed','Reasons to keep','Also matches'] + DETAIL[1:], [['', i] + r[1] for i, r in enumerate(rows, 1)])
+        rows.append(((S.index(f[0]), f[1], norm(full(c))), [f[2]] + details(c)[:1] + [f[3], '; '.join(keep), ', '.join(x[2] for x in found[1:])] + details(c)[1:] + [cid(c)]))
+    rows.sort(key=lambda r: r[0]); rows_out(a.out + '/candidates.csv', ['Delete?','No.','Chapter','Name','Why listed','Reasons to keep','Also matches'] + DETAIL[1:] + ['ID'], [['', i] + r[1] for i, r in enumerate(rows, 1)])
     print(f'{len(rows)} of {len(cards)} contacts listed:', dict(C.Counter(r[1][0] for r in rows)))
     for ch in cfg['chapters']:
-        if ch['name'] not in {r[1][0] for r in rows} and not any(ch['name'] in r[1][5] for r in rows): print('No contact mentions', ch['name'])
+        if ch['name'] not in {r[1][0] for r in rows} and not any(ch['name'] in r[1][4] for r in rows): print('No contact mentions', ch['name'])
 def prune(a, cfg):
     cards = parse(a.files[0]); marked = set(); known = C.Counter(map(cid, cards))
     for r in rows_in(a.out + '/candidates.csv'):
@@ -316,7 +330,8 @@ def prune(a, cfg):
         if d not in ('','n','no','keep','y','yes','x'): sys.exit(f"No. {r['No.']}: do not understand Delete? = {d!r}")
         if not known[r['ID']]: sys.exit(f"No. {r['No.']}: {r['Name']} is not in {a.files[0]}; was candidates.csv made from another file?")
         if d in ('y','yes','x'):
-            if 'protected' in r['Reasons to keep']: print('NOTE: protected contact marked for deletion:', r['Name'])
+            why = [w for w in ('protected', EXEC) if w in r['Reasons to keep']]
+            if why: print(f"NOTE: marked for deletion: {r['Name']} ({', '.join(why)})")
             marked.add(r['ID'])
     gone = [c for c in cards if cid(c) in marked]; save([c for c in cards if cid(c) not in marked], a.out + '/final.vcf', len(cards)-len(gone)); save(gone, a.out + '/removed-prune.vcf', len(gone))
 
@@ -374,16 +389,55 @@ def plan(a, cfg):
     json.dump({'delete': sorted(dele), 'keep': sorted(set(uid)-set(dele))}, open(a.out + '/delete-plan.json','w'))
     print(f'live {len(live)}, to delete {len(dele)}, expected afterwards {len(live)-len(dele)}'); [print('  NOT MATCHED, left alone:', *b) for b in bad]
 
+# ---------- settings ----------
+EXEC = 'founder or executive'; NOT_EXEC = re.compile(r'\b(product|process|data) owner\b|\b(assistant|ea) to\b.*', re.I)   # look like executive titles but are not
+DEFAULTS = dict(protect_names=[], protect_surnames=[], keep_titles='founder, cofounder, owner, chief * officer, ceo, cfo, coo, cto, cio, ciso, cmo, cpo, cro, cso, chro, president, vp, svp, evp'.split(', '), personal_domains='gmail.com googlemail.com yahoo.com yahoo.ca hotmail.com outlook.com live.com icloud.com me.com mac.com aol.com msn.com proton.me protonmail.com'.split(),
+                candidate_sections=['companies','dead_domains','chapters'], merge_covered_cards=True, conflicts_to_note=True, switchboard_threshold=4, split_max_cards=200, split_max_mb=2)
+def items(v): return [x for x in (x.strip(' \t"\'“”‘’') for x in re.split(r'[,\n]', v)) if x]
+def word(w): return re.compile(r'(?<!\w)' + r'\s+'.join(map(re.escape, w.rstrip('*').split())).replace(r'\s+\*\s+', r'\s+(?:\S+\s+){0,4}') + ('' if w.endswith('*') else r'(?!\w)'), re.I)
+def settings(path):
+    cfg = dict(DEFAULTS, chapters=[]); NAME = 'my-contacts-config'; assets = os.path.normpath(os.path.dirname(os.path.abspath(__file__)) + '/../assets') + '/'
+    path = path or next((p + NAME + ext for p in ('', assets) for ext in ('.txt', '.json') if os.path.exists(p + NAME + ext)), None)
+    if not path: return cfg
+    path = os.path.abspath(path); print('Settings:', path)
+    if path.endswith('.json'): sys.exit(f'{path} is in an older format. Copy its settings into {NAME}.txt; see assets/config.example.txt')
+    ini = configparser.ConfigParser(interpolation=None, default_section='\0', inline_comment_prefixes=('#',), empty_lines_in_values=False)
+    try: ini.read_string(open(path, encoding='utf-8-sig').read(), path)
+    except (configparser.Error, UnicodeDecodeError) as e: sys.exit(f'Cannot read the settings: {e}\nCheck that the file is saved as plain text, starts with a [section] line, and uses each section name once')
+    for s in ini.sections():
+        o = {k.replace(' ', '_').replace('-', '_'): v for k, v in ini[s].items()}; ok = DEFAULTS if s.strip().lower() == 'settings' else ('words', 'domains', 'pattern')
+        for k in o:
+            if k not in ok: sys.exit(f"[{s}] has an unknown line {k.replace('_', ' ')!r}. Use: {', '.join(ok).replace('_', ' ')}")
+        if ok is DEFAULTS:
+            for k, v in o.items():
+                old = DEFAULTS[k]; say = k.replace('_', ' ')
+                if isinstance(old, bool):
+                    if v.lower() not in ('yes', 'no'): sys.exit(f'[{s}] {say}: write yes or no, not {v!r}')
+                    cfg[k] = v.lower() == 'yes'
+                elif isinstance(old, int):
+                    if not re.fullmatch(r'\d*\.?\d+', v) or float(v) <= 0: sys.exit(f'[{s}] {say}: write a number above 0, not {v!r}')
+                    cfg[k] = float(v)
+                elif k == 'personal_domains': cfg[k] = old + [x.lower().lstrip('@') for x in items(v)]
+                elif k == 'candidate_sections':
+                    cfg[k] = [x.lower().replace(' ', '_') for x in items(v)]
+                    if set(cfg[k]) - set(old): sys.exit(f"[{s}] {say}: choose from {', '.join(old).replace('_', ' ')}")
+                else: cfg[k] = items(v)
+            continue
+        ch = dict(name=s.strip(), domains=[x.lower().lstrip('@') for x in items(o.get('domains', ''))], find=[word(w) for w in items(o.get('words', '')) if w.strip('* ')])
+        if o.get('pattern'):
+            try: ch['find'].append(re.compile(o['pattern'], re.I))
+            except re.error as e: sys.exit(f"[{s}] pattern {o['pattern']!r} is not a valid regular expression: {e}")
+        if not ch['domains'] and not ch['find']: sys.exit(f'[{s}] needs at least one of: words, domains, pattern')
+        cfg['chapters'].append(ch)
+    return cfg
+
 def main():
-    cmds = dict(build=(build,1,1), decide=(decide,0,0), candidates=(candidates,1,1), prune=(prune,1,1), compare=(compare,2,99), match=(same_list,2,2), split=(split,1,1), plan=(plan,2,2))
+    cmds = dict(build=(build,1,1), decide=(decide,0,0), domains=(domains,1,1), candidates=(candidates,1,1), prune=(prune,1,1), compare=(compare,2,99), match=(same_list,2,2), split=(split,1,1), plan=(plan,2,2))
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); p.add_argument('command', choices=cmds); p.add_argument('paths', nargs='+'); p.add_argument('--config'); p.add_argument('--offline', action='store_true'); a = p.parse_args()
-    here = os.path.dirname(os.path.abspath(__file__)); cfg = json.load(open(here + '/../assets/config.example.json')); cfg.update(chapters=[], protect_names=[], protect_surnames=[])
-    if a.config:
-        mine = json.load(open(a.config)); unknown = set(mine) - set(cfg)
-        if unknown: sys.exit(f'Unknown settings in {a.config}: {sorted(unknown)}')
-        cfg.update(mine)
+    cfg = settings(a.config)
     fn, lo, hi = cmds[a.command]; a.out, a.files = (None, a.paths) if a.command in ('compare','match') else (a.paths[0], a.paths[1:])
     if not lo <= len(a.files) <= hi: p.error(f'{a.command}: wrong number of files')
-    if a.out: os.makedirs(a.out, exist_ok=True)
+    if a.out == '-' and a.command != 'domains': p.error('only domains can run without an output folder')
+    if a.out and a.out != '-': os.makedirs(a.out, exist_ok=True)
     fn(a, cfg)
 if __name__ == '__main__': main()
